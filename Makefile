@@ -1,9 +1,24 @@
 # Prince of Persia 2 port — build with `make` (macOS: Xcode CLT and SDL2 from Homebrew;
 # Linux: a C compiler, SDL2 and zlib development files; see packaging/recalbox for Recalbox)
 CC      ?= clang
+CFLAGS  ?= -O2 -g
+# UNIVERSAL=1 (macOS): one binary for Apple Silicon and Intel, built against the official
+# universal SDL2.framework (fetched into build/deps by `make sdl2-framework`, checksum pinned)
+ifeq ($(UNIVERSAL),1)
+SDL2_VER := 2.32.10
+SDL2_SHA := 4a7ac31640d70214e848f994be8a12849c0f97918a7e6c2e27a40036166d1a7f
+SDL2_FW  := $(CURDIR)/build/deps/SDL2.framework
+ARCH     := -arch arm64 -arch x86_64 -mmacosx-version-min=12.0
+SDL_CF   := -F$(dir $(SDL2_FW)) -I$(SDL2_FW)/Headers
+SDL_LD   := -F$(dir $(SDL2_FW)) -framework SDL2 -Wl,-rpath,@executable_path/../Frameworks
+CFLAGS   += $(ARCH)
+LDFLAGS  += $(ARCH)
+SDL_DEP  := $(SDL2_FW)
+else
 SDL_CF  := $(shell sdl2-config --cflags)
 SDL_LD  := $(shell sdl2-config --libs)
-CFLAGS  ?= -O2 -g
+SDL_DEP :=
+endif
 CFLAGS  += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Isrc -Ithird_party/musashi $(SDL_CF)
 ifeq ($(shell uname -s),Darwin)
 LDFLAGS += $(SDL_LD) -lz -framework CoreText -framework CoreGraphics -framework CoreFoundation -framework Cocoa
@@ -48,7 +63,7 @@ $(BUILD)/m68kmake: $(MUSASHI)/m68kmake.c
 $(BUILD)/m68kops.c: $(BUILD)/m68kmake $(MUSASHI)/m68k_in.c
 	cd $(BUILD) && ./m68kmake . $(CURDIR)/$(MUSASHI)/m68k_in.c
 
-MCFLAGS := -O2 -g -w -I$(MUSASHI) -I$(BUILD) -DM68K_EMULATE_PMMU=M68K_OPT_OFF
+MCFLAGS := -O2 -g -w $(ARCH) -I$(MUSASHI) -I$(BUILD) -DM68K_EMULATE_PMMU=M68K_OPT_OFF
 ifeq ($(HOOK),1)
 MCFLAGS += -DM68K_INSTRUCTION_HOOK=M68K_OPT_SPECIFY_HANDLER "-DM68K_INSTRUCTION_CALLBACK(pc)=cpu_instr_hook(pc)"
 CFLAGS += -DPOP2_PC_HISTORY=1
@@ -62,13 +77,13 @@ $(BUILD)/m68kops.o: $(BUILD)/m68kops.c
 $(BUILD)/softfloat.o: $(MUSASHI)/softfloat/softfloat.c
 	$(CC) $(MCFLAGS) -c $< -o $@
 
-$(BUILD)/%.o: %.c $(wildcard src/*/*.h src/*.h) src/game/gen/proto.h
+$(BUILD)/%.o: %.c $(wildcard src/*/*.h src/*.h) src/game/gen/proto.h | $(SDL_DEP)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: %.m
 	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fobjc-arc -Wall -Isrc -c $< -o $@
+	$(CC) -O2 -g $(ARCH) -fobjc-arc -Wall -Isrc -c $< -o $@
 
 # The game sources are compiled from a rewritten copy (tools/mkcheck.py): every call to a
 # ported function goes through its nat_ wrapper, which pushes the arguments on the emulated
@@ -81,7 +96,7 @@ $(BUILD)/nat/.stamp: tools/mkcheck.py $(PORTED_SRC) src/game/gen/glue.c
 	python3 tools/mkcheck.py $(BUILD)/nat nat_
 	@touch $@
 $(BUILD)/nat/%.c: $(BUILD)/nat/.stamp ;
-$(BUILD)/nat/%.o: $(BUILD)/nat/%.c $(wildcard src/*/*.h src/*.h) src/game/gen/proto.h src/game/gen/proto_chk.h
+$(BUILD)/nat/%.o: $(BUILD)/nat/%.c $(wildcard src/*/*.h src/*.h) src/game/gen/proto.h src/game/gen/proto_chk.h | $(SDL_DEP)
 	$(CC) $(CFLAGS) -DPORT_CHECK_BUILD -Isrc/game -c $< -o $@
 
 $(BUILD)/pop2: $(CORE_DEP) $(NAT_OBJ)
@@ -104,6 +119,7 @@ check: $(BUILD)/pop2check
 
 # ---- macOS app bundle (no game data inside: it asks for the user's own disk image)
 #   make app BUILD=build/release CORE=mini   (release build: no 68k emulator, no debug hook)
+#   make app BUILD=build/universal CORE=mini UNIVERSAL=1   (Apple Silicon + Intel, macOS 12+)
 #   make dist BUILD=build/release CORE=mini SIGN_ID="Developer ID Application: ..." NOTARY_PROFILE=notary
 #     signs with the hardened runtime, notarizes (xcrun notarytool, credentials stored with
 #     `xcrun notarytool store-credentials`), staples, and zips $(BUILD)/PoP2-Port-macOS.zip.
@@ -124,6 +140,11 @@ app: $(BUILD)/pop2 packaging/Info.plist
 	cp $(BUILD)/pop2 "$(APP)/Contents/MacOS/pop2"
 	strip -S "$(APP)/Contents/MacOS/pop2"   # debug map: object paths of the build machine
 	cp packaging/Info.plist "$(APP)/Contents/Info.plist"
+ifeq ($(UNIVERSAL),1)
+	ditto "$(SDL2_FW)" "$(APP)/Contents/Frameworks/SDL2.framework"
+	codesign $(SIGN_FLAGS) "$(APP)/Contents/Frameworks/SDL2.framework"
+	lipo -archs "$(APP)/Contents/MacOS/pop2" | grep -q "x86_64 arm64"
+else
 	SDL2=$$(otool -L $(BUILD)/pop2 | awk '/libSDL2/{print $$1}'); \
 	  cp "$$SDL2" "$(APP)/Contents/Frameworks/"; chmod u+w "$(APP)/Contents/Frameworks/"*; \
 	  install_name_tool -change "$$SDL2" "@executable_path/../Frameworks/$$(basename $$SDL2)" "$(APP)/Contents/MacOS/pop2"; \
@@ -133,9 +154,21 @@ app: $(BUILD)/pop2 packaging/Info.plist
 	    cp -L "$$SDL3" "$(APP)/Contents/Frameworks/libSDL3.dylib"; chmod u+w "$(APP)/Contents/Frameworks/libSDL3.dylib"; \
 	    install_name_tool -id "@loader_path/libSDL3.dylib" "$(APP)/Contents/Frameworks/libSDL3.dylib"; fi
 	codesign $(SIGN_FLAGS) "$(APP)/Contents/Frameworks/"*.dylib
+endif
 	codesign $(SIGN_FLAGS) "$(APP)"
 	codesign --verify --strict --deep "$(APP)"
 	@echo "built $(APP)"
+
+# official universal SDL2 framework (zlib licence), verified against the pinned SHA-256
+sdl2-framework: $(SDL2_FW)
+$(CURDIR)/build/deps/SDL2.framework:
+	@[ -n "$(SDL2_VER)" ] || { echo "make sdl2-framework UNIVERSAL=1"; exit 1; }
+	mkdir -p build/deps && cd build/deps && rm -rf SDL2.framework mnt && \
+	  curl -fsSL -o SDL2.dmg https://github.com/libsdl-org/SDL/releases/download/release-$(SDL2_VER)/SDL2-$(SDL2_VER).dmg && \
+	  echo "$(SDL2_SHA)  SDL2.dmg" | shasum -a 256 -c - && \
+	  mkdir mnt && hdiutil attach -quiet -nobrowse -readonly -mountpoint mnt SDL2.dmg && \
+	  ditto mnt/SDL2.framework SDL2.framework; hdiutil detach -quiet mnt; rm -rf mnt SDL2.dmg; \
+	  [ -d SDL2.framework ]
 
 dist: app
 	rm -f "$(ZIP)"
@@ -193,7 +226,7 @@ packages: recalbox linux portmaster
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean check app dist recalbox linux portmaster packages linux-bins
+.PHONY: all clean check app dist sdl2-framework recalbox linux portmaster packages linux-bins
 
 # keep the rewritten sources (for reading compiler errors and debugging)
 .SECONDARY: $(patsubst src/game/%.c,$(BUILD)/nat/%.c,$(PORTED_SRC)) $(patsubst src/game/%.c,$(BUILD)/chk/%.c,$(PORTED_SRC))

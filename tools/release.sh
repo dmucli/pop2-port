@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Build every package and create a DRAFT GitHub release with them (publish it on GitHub).
 #   tools/release.sh 0.3 [notes.md]
-# - macOS: Developer ID signature + notarization (`make dist`; SIGN_ID defaults to the first
+# - macOS: universal (Apple Silicon + Intel), Developer ID signature + notarization (`make dist`; SIGN_ID defaults to the first
 #   "Developer ID Application" identity in the keychain, NOTARY_PROFILE to "notary")
 # - Linux: Recalbox (arm64, x86_64), desktop tarballs, PortMaster (`make packages`, Docker)
 # - tools/crosscheck.sh must pass (same emulated memory on macOS and Linux) unless
@@ -28,7 +28,7 @@ fi
 
 [ "${SKIP_CROSSCHECK:-0}" = 1 ] || tools/crosscheck.sh arm64 amd64
 
-make dist BUILD=build/release CORE=mini SIGN_ID="$SIGN_ID" NOTARY_PROFILE=${NOTARY_PROFILE:-notary}
+make dist BUILD=build/release CORE=mini UNIVERSAL=1 SIGN_ID="$SIGN_ID" NOTARY_PROFILE=${NOTARY_PROFILE:-notary}
 make packages
 
 ASSETS=(build/release/PoP2-Port-macOS.zip build/PoP2-Port-Recalbox-arm64.zip build/PoP2-Port-Recalbox-x86_64.zip

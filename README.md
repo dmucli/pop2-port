@@ -18,7 +18,7 @@ This is an unofficial fan project, not affiliated with or endorsed by the rights
 
    | System | File | Then |
    | --- | --- | --- |
-   | Mac (Apple Silicon, macOS 12+) | `PoP2-Port-macOS.zip` | unzip, move *PoP2 Port* to Applications, open it and choose your disk image |
+   | Mac (Apple Silicon or Intel, macOS 12+) | `PoP2-Port-macOS.zip` | unzip, move *PoP2 Port* to Applications, open it and choose your disk image |
    | Recalbox, Raspberry Pi 4/5 | `PoP2-Port-Recalbox-arm64.zip` | unzip into the Recalbox share, put the disk image in `roms/ports/Prince of Persia 2`, restart: see [Recalbox](packaging/recalbox/README.md) |
    | Recalbox on a PC | `PoP2-Port-Recalbox-x86_64.zip` | same as above |
    | Handhelds with PortMaster (ArkOS, ROCKNIX, muOS...) | `PoP2-Port-PortMaster.zip` | unzip into `ports/`, put the disk image in `ports/pop2`: see [PortMaster](packaging/portmaster/README.md) |
@@ -89,6 +89,7 @@ Requirements: Xcode command line tools, SDL2 from Homebrew (`brew install sdl2`)
 
 ```sh
 make app BUILD=build/release CORE=mini     # build/release/PoP2 Port.app (no 68k emulator)
+make app BUILD=build/release CORE=mini UNIVERSAL=1   # Apple Silicon + Intel, official SDL2.framework
 # release: Developer ID signature, notarization (credentials from `xcrun notarytool
 # store-credentials notary`), zip in build/release/PoP2-Port-macOS.zip
 make dist BUILD=build/release CORE=mini SIGN_ID="Developer ID Application: ..."
